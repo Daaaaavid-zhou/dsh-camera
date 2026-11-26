@@ -22,7 +22,11 @@ window.__ModuleLoader__.load({
       '.csh-trigger.is-open{background:var(--dsw-alias-interactive-bg-hover);color:var(--dsw-alias-label-primary);opacity:1}',
       '.csh-trigger:focus-visible{outline:2px solid var(--dsw-alias-brand-primary);outline-offset:1px}',
       '.csh-pop{position:fixed;z-index:2147482000;box-sizing:border-box;width:' + POP_WIDTH + 'px;padding:8px;display:flex;flex-direction:column;gap:8px;border-radius:16px;background:var(--dsw-alias-bg-base,#fff);border:1px solid var(--dsw-alias-border-l2,rgba(0,0,0,.12));box-shadow:0 14px 38px rgba(0,0,0,.18),0 2px 8px rgba(0,0,0,.08);font-size:12px;line-height:1.4;color:var(--dsw-alias-label-secondary)}',
-      '.csh-stage{position:relative;width:' + PREVIEW + 'px;height:' + PREVIEW + 'px;border-radius:12px;overflow:hidden;background:#17171b;display:flex;align-items:center;justify-content:center}',
+      '.csh-stage{position:relative;width:' + PREVIEW + 'px;height:' + PREVIEW + 'px;border-radius:12px;overflow:hidden;background:#17171b;display:flex;align-items:center;justify-content:center;cursor:grab;touch-action:none}',
+      '.csh-pop.is-dragging{user-select:none}',
+      '.csh-pop.is-dragging .csh-stage{cursor:grabbing}',
+      '.csh-grip{position:absolute;top:8px;left:8px;display:flex;align-items:center;justify-content:center;width:24px;height:24px;border-radius:50%;background:rgba(0,0,0,.35);pointer-events:none;backdrop-filter:blur(6px)}',
+      '.csh-grip::before{content:"";width:10px;height:14px;background-image:radial-gradient(circle,rgba(255,255,255,.82) 1.1px,transparent 1.3px);background-size:5px 5px}',
       '.csh-live{display:block;width:100%;height:100%;object-fit:cover}',
       '.csh-stage-hint{position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:8px;padding:0 22px;text-align:center;color:rgba(255,255,255,.82);background:#17171b}',
       '.csh-stage-hint svg{opacity:.75}',
@@ -153,6 +157,7 @@ window.__ModuleLoader__.load({
     let missCount = 0;
     let note = { title: '拍照', sub: '按快门或空格拍照', error: false };
     let reprojectScheduled = false;
+    let placed = false;
 
     function setNote(title, sub, isError) {
       note = { title, sub, error: Boolean(isError) };
@@ -173,26 +178,40 @@ window.__ModuleLoader__.load({
       if (panel) panel.hint.style.display = 'none';
     }
 
+    function clamp(value, min, max) {
+      return Math.min(Math.max(value, min), max);
+    }
+
+    /** 面板已经放好后只做视口兜底，不再跟随触发按钮。 */
+    function keepInView() {
+      if (!panel) return;
+      const rect = panel.root.getBoundingClientRect();
+      const width = rect.width || POP_WIDTH;
+      const height = rect.height || 380;
+      const left = clamp(rect.left, 8, Math.max(8, window.innerWidth - width - 8));
+      const top = clamp(rect.top, 8, Math.max(8, window.innerHeight - height - 8));
+      if (left === rect.left && top === rect.top) return;
+      panel.root.style.left = left + 'px';
+      panel.root.style.top = top + 'px';
+      panel.root.style.bottom = 'auto';
+    }
+
     function position() {
       if (!panel) return;
+      if (placed) { keepInView(); return; }
       const rect = anchor && anchor.isConnected ? anchor.getBoundingClientRect() : null;
       const width = POP_WIDTH;
       const height = panel.root.getBoundingClientRect().height || 380;
       const viewportHeight = window.innerHeight;
       const viewportWidth = window.innerWidth;
-      let left = 8;
-      if (rect) left = rect.left + rect.width / 2 - width / 2;
+      let left = rect ? rect.left + rect.width / 2 - width / 2 : 8;
       left = Math.max(8, Math.min(left, viewportWidth - width - 8));
-      const above = rect ? viewportHeight - rect.top + 10 : viewportHeight - height - 80;
-      const below = rect ? rect.bottom + 10 : 80;
-      if (rect && rect.top > height + 24) {
-        panel.root.style.top = 'auto';
-        panel.root.style.bottom = above + 'px';
-      } else {
-        panel.root.style.bottom = 'auto';
-        panel.root.style.top = Math.min(below, Math.max(8, viewportHeight - height - 8)) + 'px';
-      }
+      let top = rect ? (rect.top > height + 24 ? rect.top - height - 10 : rect.bottom + 10) : viewportHeight - height - 80;
+      top = Math.max(8, Math.min(top, Math.max(8, viewportHeight - height - 8)));
       panel.root.style.left = left + 'px';
+      panel.root.style.top = top + 'px';
+      panel.root.style.bottom = 'auto';
+      placed = true;
     }
 
     function schedulePosition() {
@@ -365,7 +384,8 @@ window.__ModuleLoader__.load({
         event.stopPropagation();
         void closePanel();
       });
-      const stage = el('div', { class: 'csh-stage' }, [img, flash, hint, close]);
+      const grip = el('div', { class: 'csh-grip', 'aria-hidden': 'true' });
+      const stage = el('div', { class: 'csh-stage', title: '拖动可移动' }, [img, flash, hint, grip, close]);
 
       const shutter = el('button', { class: 'csh-shutter', type: 'button', title: '拍照（空格）', 'aria-label': '拍照' });
       shutter.addEventListener('click', event => {
@@ -385,21 +405,55 @@ window.__ModuleLoader__.load({
       root.addEventListener('mousedown', event => event.stopPropagation());
       root.addEventListener('pointerdown', event => event.stopPropagation());
 
+      let drag = null;
+      const isControl = target => Boolean(target && target.closest && target.closest('button, a, input, textarea, select, [draggable="true"]'));
+      const onDragMove = event => {
+        if (!drag || event.pointerId !== drag.id) return;
+        const width = root.offsetWidth || POP_WIDTH;
+        const height = root.offsetHeight || 380;
+        const left = clamp(drag.left + event.clientX - drag.x, 8, Math.max(8, window.innerWidth - width - 8));
+        const top = clamp(drag.top + event.clientY - drag.y, 8, Math.max(8, window.innerHeight - height - 8));
+        root.style.left = left + 'px';
+        root.style.top = top + 'px';
+        root.style.bottom = 'auto';
+        event.preventDefault();
+      };
+      const finishDrag = event => {
+        if (!drag || (event && event.pointerId !== drag.id)) return;
+        try { root.releasePointerCapture(drag.id); } catch (error) { /* 指针已释放 */ }
+        drag = null;
+        root.classList.remove('is-dragging');
+        root.removeEventListener('pointermove', onDragMove);
+        root.removeEventListener('pointerup', finishDrag);
+        root.removeEventListener('pointercancel', finishDrag);
+      };
+      root.addEventListener('pointerdown', event => {
+        if (drag || event.button !== 0 || isControl(event.target)) return;
+        const rect = root.getBoundingClientRect();
+        drag = { id: event.pointerId, x: event.clientX, y: event.clientY, left: rect.left, top: rect.top };
+        root.classList.add('is-dragging');
+        try { root.setPointerCapture(event.pointerId); } catch (error) { /* 指针不可捕获 */ }
+        root.addEventListener('pointermove', onDragMove);
+        root.addEventListener('pointerup', finishDrag);
+        root.addEventListener('pointercancel', finishDrag);
+        event.preventDefault();
+      });
+
       return { root, stage, img, hint, hintText, retry, flash, shutter, title, sub, thumbs };
     }
 
     async function openPanel(element) {
+      if (panel) return;
       anchor = element || anchor;
-      if (panel) { position(); return; }
       if (closing) {
         try { await closing; } catch (error) { /* 取景已经停了 */ }
-        if (panel) { position(); return; }
+        if (panel) return;
       }
       const token = ++session;
+      placed = false;
       panel = buildPanel();
       document.body.appendChild(panel.root);
       position();
-      window.addEventListener('scroll', schedulePosition, true);
       window.addEventListener('resize', schedulePosition);
       window.addEventListener('beforeunload', stopOnUnload);
       window.addEventListener('pagehide', stopOnUnload);
@@ -412,13 +466,13 @@ window.__ModuleLoader__.load({
       if (!panel) return;
       session += 1;
       if (pollTimer !== null) { clearTimeout(pollTimer); pollTimer = null; }
-      window.removeEventListener('scroll', schedulePosition, true);
       window.removeEventListener('resize', schedulePosition);
       window.removeEventListener('beforeunload', stopOnUnload);
       window.removeEventListener('pagehide', stopOnUnload);
       document.removeEventListener('keydown', onKeyDown, true);
       const root = panel.root;
       panel = null;
+      placed = false;
       root.remove();
       if (frameUrl) { try { URL.revokeObjectURL(frameUrl); } catch (error) { /* 已释放 */ } }
       frameUrl = null;
@@ -501,11 +555,8 @@ window.__ModuleLoader__.load({
           event.stopPropagation();
           const node = event.currentTarget;
           if (node && node.blur) node.blur();
-          if (panel !== null && anchor === node) {
+          if (panel !== null) {
             void closePanel();
-          } else if (panel !== null) {
-            // 换一个锚点：先收起再在新位置打开
-            void closePanel().then(() => openPanel(node));
           } else {
             void openPanel(node);
           }
