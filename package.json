@@ -1,6 +1,6 @@
 {
   "name": "dsh-camera",
-  "version": "0.2.3",
+  "version": "0.2.4",
   "repository": {
     "type": "git",
     "url": "git+https://github.com/Daaaaavid-zhou/dsh-camera.git"
@@ -9,7 +9,7 @@
   "bugs": {
     "url": "https://github.com/Daaaaavid-zhou/dsh-camera/issues"
   },
-  "description": "在 Harness 输入框旁直接拍照（自带 CamShot.app），实时预览、快门、图片直接进输入框。",
+  "description": "DeepSeek Harness (macOS) 的本地拍照功能。包含一个 macOS 相机软件。",
   "type": "module",
   "exports": {
     ".": "./index.js",

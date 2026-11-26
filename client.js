@@ -1,15 +1,14 @@
 window.__ModuleLoader__.load({
-  id: 'dsh-camera',
+  id: 'camshot-harness',
   factory(require) {
     const React = require('react');
     const h = React.createElement;
 
-    const SHOOT_ROUTE = '/plugins/dsh-camera/shoot';
-    const LIVE_START = '/plugins/dsh-camera/live/start';
-    const LIVE_FRAME = '/plugins/dsh-camera/live/frame';
-    const LIVE_STOP = '/plugins/dsh-camera/live/stop';
-    const LIVE_STOP_FORCE = '/plugins/dsh-camera/live/stop-force';
-    const STYLE_ID = 'dsh-camera-style';
+    const SHOOT_ROUTE = '/plugins/camshot/shoot';
+    const LIVE_START = '/plugins/camshot/live/start';
+    const LIVE_FRAME = '/plugins/camshot/live/frame';
+    const LIVE_STOP_FORCE = '/plugins/camshot/live/stop-force';
+    const STYLE_ID = 'camshot-harness-style';
     const MAX_SHOTS = 8;
     const POLL_MS = 25;
     const POP_WIDTH = 268;
@@ -148,7 +147,7 @@ window.__ModuleLoader__.load({
     let session = 0;           // 每次 open 递增，旧轮询据此自动退出
     let pollTimer = null;
     let liveStarted = false;
-    let stopTimer = null;
+    let closing = null;
     let frameUrl = null;
     let frameCount = 0;
     let missCount = 0;
@@ -266,7 +265,7 @@ window.__ModuleLoader__.load({
         }
         const blob = await response.blob();
         const id = stamp();
-        const file = new File([blob], 'dsh-camera-' + id + '.jpg', { type: blob.type || 'image/jpeg' });
+        const file = new File([blob], 'camshot-' + id + '.jpg', { type: blob.type || 'image/jpeg' });
         const mode = insertIntoComposer(file);
         const url = URL.createObjectURL(blob);
         if (!panel) { URL.revokeObjectURL(url); return; }
@@ -392,7 +391,10 @@ window.__ModuleLoader__.load({
     async function openPanel(element) {
       anchor = element || anchor;
       if (panel) { position(); return; }
-      if (stopTimer !== null) { clearTimeout(stopTimer); stopTimer = null; }
+      if (closing) {
+        try { await closing; } catch (error) { /* 取景已经停了 */ }
+        if (panel) { position(); return; }
+      }
       const token = ++session;
       panel = buildPanel();
       document.body.appendChild(panel.root);
@@ -424,18 +426,19 @@ window.__ModuleLoader__.load({
       for (const shot of shots) { try { URL.revokeObjectURL(shot.url); } catch (error) { /* 已释放 */ } }
       shots = [];
       refreshTrigger();
-      // 给「关掉又想再拍」留 15 秒：这段时间内重开直接复用还在跑的取景
-      scheduleStop(15000);
+      // 关掉面板就立刻收掉原生取景，不在后台继续占用相机
+      const stop = stopLiveNow();
+      closing = stop;
+      try { await stop; } finally { if (closing === stop) closing = null; }
     }
 
-    function scheduleStop(delayMs) {
-      if (stopTimer !== null) clearTimeout(stopTimer);
-      stopTimer = setTimeout(() => {
-        stopTimer = null;
-        fetch(LIVE_STOP, { method: 'POST', cache: 'no-store' }).catch(error => {
-          console.warn('[camshot] stop live failed', error);
-        });
-      }, delayMs);
+    /** 关闭面板时立即停止取景；强停避免和别的页签的「最近有帧」保护打架。 */
+    async function stopLiveNow() {
+      try {
+        await fetch(LIVE_STOP_FORCE, { method: 'POST', cache: 'no-store' });
+      } catch (error) {
+        console.warn('[camshot] stop live failed', error);
+      }
     }
 
     /** 页面刷新/关闭时来不及走 closePanel，用 sendBeacon 让宿主把原生取景进程收掉。 */
@@ -513,7 +516,7 @@ window.__ModuleLoader__.load({
     }
 
     return {
-      name: 'dsh-camera',
+      name: 'camshot-harness',
       inject: ['slots'],
       apply(ctx) {
         injectStyle();

@@ -1,10 +1,10 @@
 # dsh-camera
 
-在 DeepSeek Harness 的输入框旁直接拍照：点相机图标，图标上方弹出正方形实时预览；按快门（或空格）后照片自动作为附件进入输入框，发送即可。自带 CamShot.app，不用另外安装。
+DeepSeek Harness (macOS) 的本地拍照功能：点相机图标，图标上方弹出正方形实时预览；按快门（或空格）后照片自动作为附件进入输入框，发送即可。包含一个 macOS 相机软件 CamShot.app，不用另外安装。
 
 ![dsh-camera](assets/icon-180.png)
 
-> A macOS-only DeepSeek Harness plugin: live camera preview above the composer, shutter button, and captured photos inserted as attachments.
+> Local photo capture for DeepSeek Harness (macOS), bundled with a macOS camera app.
 
 ## 要求
 
@@ -27,7 +27,7 @@
 1. 点输入框左下角的相机图标，预览出现在图标正上方（约 1.5–2 秒出画面）。
 2. 按圆形快门，或把鼠标移到面板外按**空格**拍照。
 3. 照片会作为附件插入当前输入框；也可以把缩略图直接拖进输入框。
-4. 再次点相机图标（或按 Esc）关闭；关掉后 15 秒内重开不用重新等取景。
+4. 再次点相机图标（或按 Esc）关闭；关闭后相机立即释放，重开需重新等约 1.5–2 秒出画面。
 5. 原图同时归档在 `~/Pictures/CamShot/<日期>/`，并追加一行到 `~/Pictures/CamShot/manifest.jsonl`；面板里点缩略图右上角 × 只是移除待发送缩略图，不会删原图。
 
 ## 它是怎么工作的
