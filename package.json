@@ -1,0 +1,54 @@
+{
+  "name": "dsh-camera",
+  "version": "0.2.3",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/Daaaaavid-zhou/dsh-camera.git"
+  },
+  "homepage": "https://github.com/Daaaaavid-zhou/dsh-camera#readme",
+  "bugs": {
+    "url": "https://github.com/Daaaaavid-zhou/dsh-camera/issues"
+  },
+  "description": "在 Harness 输入框旁直接拍照（自带 CamShot.app），实时预览、快门、图片直接进输入框。",
+  "type": "module",
+  "exports": {
+    ".": "./index.js",
+    "./client": "./client.js",
+    "./icon": "./icon.svg"
+  },
+  "files": [
+    "index.js",
+    "client.js",
+    "cordis.patch.yml",
+    "icon.svg",
+    "README.md",
+    "vendor"
+  ],
+  "dsh": {
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    },
+    "client": {
+      "platform": "web",
+      "immediately": true,
+      "inject": [
+        "@deepseek-ai/dsh-client-ui-conversation"
+      ]
+    }
+  },
+  "keywords": [
+    "dsh-plugin",
+    "camera",
+    "photo",
+    "attachment",
+    "拍照",
+    "上传"
+  ],
+  "license": "MIT",
+  "os": [
+    "darwin"
+  ],
+  "cpu": [
+    "arm64"
+  ]
+}
