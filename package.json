@@ -9,7 +9,7 @@
   "bugs": {
     "url": "https://github.com/Daaaaavid-zhou/dsh-camera/issues"
   },
-  "description": "DeepSeek Harness (macOS) 的本地拍照功能。包含一个 macOS 相机软件。",
+  "description": "DeepSeek Harness（macOS）本地拍照插件：输入框上方实时预览，拍完直接作为附件进入消息；自带 macOS 相机 App。",
   "type": "module",
   "exports": {
     ".": "./index.js",

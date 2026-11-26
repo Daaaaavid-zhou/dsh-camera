@@ -4,7 +4,7 @@ DeepSeek Harness (macOS) 的本地拍照功能：点相机图标，图标上方�
 
 ![dsh-camera](assets/icon-180.png)
 
-> Local photo capture for DeepSeek Harness (macOS), bundled with a macOS camera app.
+> Local photo capture plugin for DeepSeek Harness (macOS): live preview above the input box; captured photos go straight into the message as attachments. Comes with a bundled macOS camera app.
 
 ## 要求
 
