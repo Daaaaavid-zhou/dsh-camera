@@ -1,10 +1,10 @@
 # dsh-camera
 
-DeepSeek Harness (macOS) 的本地拍照功能：点相机图标，图标上方弹出正方形实时预览；按快门（或空格）后照片自动作为附件进入输入框，发送即可。包含一个 macOS 相机软件 CamShot.app，不用另外安装。
+让 DeepSeek 直接访问摄像头：点相机图标，图标上方弹出正方形实时预览；按快门（或空格）后照片自动作为附件进入输入框，发送即可。附带一个 Mac 相机软件 CamShot.app，不用另外安装。
 
 ![dsh-camera](assets/icon-180.png)
 
-> Local photo capture plugin for DeepSeek Harness (macOS): live preview above the input box; captured photos go straight into the message as attachments. Comes with a bundled macOS camera app.
+> Lets DeepSeek access the camera directly, supports one-click photo capture into the input box, and bundles a Mac camera app.
 
 ## 要求
 
