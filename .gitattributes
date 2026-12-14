@@ -2,3 +2,4 @@
 *.png binary
 *.icns binary
 vendor/CamShot.app/Contents/MacOS/CamShot binary
+*.exe binary

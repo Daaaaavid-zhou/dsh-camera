@@ -1,32 +1,50 @@
 /**
- * dsh-camera — 宿主侧插件。
+ * camshot-harness — 宿主侧插件。
  *
  * 渲染进程拿不到摄像头：DSH 桌面主进程的 setPermissionRequestHandler 只放行麦克风
  * （permission === 'media' 且 mediaTypes === ['audio']），任何 video 的 getUserMedia 都被拒绝。
- * 所以拍照在宿主进程完成：注册一个同源 HTTP 路由，调用原生 CamShot.app --shoot，
+ * 所以拍照在宿主进程完成：注册一个同源 HTTP 路由，调用原生采集进程，
  * 从归档目录读回新拍的照片，把 JPEG 直接回给页内插件。
+ *
+ * 采集进程是 CamShot.app（--shoot / --stream）：用 LaunchServices 启动，TCC 的相机授权记在它自己名下；
+ * 取景进程把帧写进 /tmp/camshot-harness-live/live.jpg，宿主只负责把最新一帧转给页内插件。
  */
 import { spawn, execFile } from 'node:child_process'
-import { chmod, cp, lstat, mkdir, readdir, readFile, stat, unlink, writeFile } from 'node:fs/promises'
+import { chmod, cp, mkdir, readFile, unlink, writeFile } from 'node:fs/promises'
 import { existsSync } from 'node:fs'
 import { homedir } from 'node:os'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { promisify } from 'node:util'
 
+import {
+  CAMERA_DENIED,
+  LIVE_DIR,
+  LIVE_FILE,
+  LIVE_FRESH_MS,
+  MIME,
+  alive,
+  crossSite,
+  errorMessage,
+  freshShots,
+  liveFrame,
+  liveLog,
+  livePid,
+  readSidecar,
+  sendJson,
+  settled,
+  sleep,
+} from './native/common.js'
+
 const execFileAsync = promisify(execFile)
 
-const SHOOT_PATH = '/plugins/dsh-camera/shoot'
-const STATUS_PATH = '/plugins/dsh-camera/status'
-const LIVE_START_PATH = '/plugins/dsh-camera/live/start'
-const LIVE_FRAME_PATH = '/plugins/dsh-camera/live/frame'
-const LIVE_STOP_PATH = '/plugins/dsh-camera/live/stop'
-const LIVE_STOP_FORCE_PATH = '/plugins/dsh-camera/live/stop-force'
-const LIVE_DIR = process.env.CAMSHOT_LIVE_DIR || '/tmp/dsh-camera-live'
-const LIVE_FILE = path.join(LIVE_DIR, 'live.jpg')
-const LIVE_FRESH_MS = 3000
-const ARCHIVE = path.join(homedir(), 'Pictures', 'CamShot')
-const IMAGE_EXT = new Set(['.jpg', '.jpeg', '.png', '.heic', '.heif', '.tiff'])
+const SHOOT_PATH = '/plugins/camshot/shoot'
+const STATUS_PATH = '/plugins/camshot/status'
+const LIVE_START_PATH = '/plugins/camshot/live/start'
+const LIVE_FRAME_PATH = '/plugins/camshot/live/frame'
+const LIVE_STOP_PATH = '/plugins/camshot/live/stop'
+const LIVE_STOP_FORCE_PATH = '/plugins/camshot/live/stop-force'
+const ARCHIVE_MAC = path.join(homedir(), 'Pictures', 'CamShot')
 
 const HERE = path.dirname(fileURLToPath(import.meta.url))
 const BUNDLED_APP = path.join(HERE, 'vendor', 'CamShot.app')
@@ -46,6 +64,8 @@ const state = {
   lastError: null,
   lastFrameAt: 0,
 }
+
+// ============================================================ macOS 原生命令
 
 function resolveApp() {
   for (const candidate of APP_CANDIDATES) {
@@ -119,68 +139,13 @@ function appBundle(binary) {
   return binary
 }
 
-const sleep = ms => new Promise(resolve => setTimeout(resolve, ms))
-
-/** 归档里比 since 新的图片，最新在前。 */
-async function freshShots(since) {
-  let days = []
-  try {
-    days = await readdir(ARCHIVE, { withFileTypes: true })
-  } catch {
-    return []
-  }
-  const found = []
-  for (const day of days) {
-    if (!day.isDirectory()) continue
-    const dir = path.join(ARCHIVE, day.name)
-    let names = []
-    try {
-      names = await readdir(dir, { withFileTypes: true })
-    } catch {
-      continue
-    }
-    for (const entry of names) {
-      if (!entry.isFile()) continue
-      const ext = path.extname(entry.name).toLowerCase()
-      if (!IMAGE_EXT.has(ext)) continue
-      const file = path.join(dir, entry.name)
-      let info
-      try {
-        info = await stat(file)
-      } catch {
-        continue
-      }
-      if (info.mtimeMs < since || info.size < 1024) continue
-      found.push({ file, mtimeMs: info.mtimeMs, size: info.size })
-    }
-  }
-  found.sort((a, b) => b.mtimeMs - a.mtimeMs)
-  return found
-}
-
-/** 判断文件是否写完整：JPEG 看结尾的 FFD9，其它格式退回「连读两次大小一致」。 */
-async function settled(file) {
-  try {
-    const info = await stat(file)
-    if (info.size <= 1024) return false
-    const body = await readFile(file)
-    if (body.length !== info.size) return false
-    if (body.length >= 2 && body[body.length - 2] === 0xff && body[body.length - 1] === 0xd9) return true
-    await sleep(60)
-    return (await stat(file)).size === info.size
-  } catch {
-    return false
-  }
-}
-
-const CAMERA_DENIED = 'CamShot 没有相机权限：系统设置 → 隐私与安全性 → 相机，勾选 CamShot（再重开 CamShot）'
-
 /** 等归档里出现一张比 since 新的、写完整的照片。 */
 async function waitForShot(since, timeoutMs) {
+  const root = ARCHIVE_MAC
   const deadline = Date.now() + timeoutMs
   while (Date.now() < deadline) {
     await sleep(80)
-    const [newest] = await freshShots(since)
+    const [newest] = await freshShots(root, since)
     if (newest !== undefined && await settled(newest.file)) return newest.file
   }
   return null
@@ -197,11 +162,23 @@ async function launchViaOpen(bundle) {
   return { file, log }
 }
 
-const MIME = {
-  '.jpg': 'image/jpeg',
-  '.jpeg': 'image/jpeg',
-  '.png': 'image/png',
-  '.tiff': 'image/tiff',
+/**
+ * 拍一张。
+ *
+ * macOS 只走 LaunchServices（open -n -a ... --args --shoot）：由 launchd 启动的 CamShot 在 TCC 里
+ * 算它自己，相机授权正常；而宿主直接 spawn 子进程时 TCC 会把请求归因给 DeepSeek Harness，
+ * 后者没有 camera entitlement，静默拒绝（40 秒后才打印 NOT-READY）。
+ */
+async function capture() {
+  const binary = await ensureApp()
+  const startedAt = Date.now()
+  const viaOpen = await launchViaOpen(appBundle(binary))
+  if (viaOpen.file !== null) return { file: viaOpen.file, ms: Date.now() - startedAt, how: 'open' }
+
+  const sidecar = await readSidecar(ARCHIVE_MAC)
+  if (sidecar.includes('没有相机权限')) throw new Error(CAMERA_DENIED)
+  throw new Error('没能拍到照片（20 秒内归档没有新图）'
+    + (sidecar === '' ? '：检查相机权限，或相机是否被其它程序占用' : '：' + sidecar))
 }
 
 async function readImage(file) {
@@ -220,89 +197,22 @@ async function readImage(file) {
   }
 }
 
-/** CamShot --shoot 每次结束时写的自述，用来在失败时把真实原因带给前端。 */
-async function readSidecar() {
-  try {
-    const text = await readFile(path.join(ARCHIVE, 'last-shoot.log'), 'utf8')
-    return text.trim()
-  } catch {
-    return ''
+// =============================================================== 取景进程
+
+let startingLocalLive = null
+
+/** 同一时刻只允许一次启动，避免两个页签各开一个取景进程抢着写 live.jpg。 */
+function startLive() {
+  if (startingLocalLive === null) {
+    startingLocalLive = doStartLive().finally(() => { startingLocalLive = null })
   }
-}
-
-/**
- * 拍一张。
- *
- * 只走 LaunchServices（open -n -a ... --args --shoot）：由 launchd 启动的 CamShot 在 TCC 里
- * 算它自己，相机授权正常；而宿主直接 spawn 子进程时 TCC 会把请求归因给 DeepSeek Harness，
- * 后者没有 camera entitlement，静默拒绝（40 秒后才打印 NOT-READY）。
- */
-async function capture() {
-  const binary = await ensureApp()
-  const startedAt = Date.now()
-  const viaOpen = await launchViaOpen(appBundle(binary))
-  if (viaOpen.file !== null) return { file: viaOpen.file, ms: Date.now() - startedAt, how: 'open' }
-
-  const sidecar = await readSidecar()
-  if (sidecar.includes('没有相机权限')) throw new Error(CAMERA_DENIED)
-  throw new Error('没能拍到照片（20 秒内归档没有新图）'
-    + (sidecar === '' ? '：检查相机权限，或相机是否被其它程序占用' : '：' + sidecar))
-}
-
-/** live.jpg 的存在性、大小和新鲜度。 */
-async function liveFrame() {
-  try {
-    const info = await lstat(LIVE_FILE)
-    if (!info.isFile()) return null
-    return { file: LIVE_FILE, size: info.size, ageMs: Date.now() - info.mtimeMs, mtimeMs: info.mtimeMs }
-  } catch {
-    return null
-  }
-}
-
-async function livePid() {
-  try {
-    const text = await readFile(path.join(LIVE_DIR, 'stream.pid'), 'utf8')
-    const pid = Number.parseInt(text.trim(), 10)
-    return Number.isFinite(pid) ? pid : null
-  } catch {
-    return null
-  }
-}
-
-function alive(pid) {
-  if (!Number.isFinite(pid)) return false
-  try {
-    process.kill(pid, 0)
-    return true
-  } catch {
-    return false
-  }
-}
-
-async function liveLog() {
-  try {
-    const text = await readFile(path.join(LIVE_DIR, 'stream.log'), 'utf8')
-    return text.trim().split('\n').slice(-4).join(' / ')
-  } catch {
-    return ''
-  }
+  return startingLocalLive
 }
 
 /**
  * 启动原生取景：open -n CamShot.app --args --stream --live-dir <dir>
  * 已有一份新鲜的 live.jpg 且进程还活着就直接复用。
  */
-let startingLive = null
-
-/** 同一时刻只允许一次启动，避免两个页签各开一个取景进程抢着写 live.jpg。 */
-function startLive() {
-  if (startingLive === null) {
-    startingLive = doStartLive().finally(() => { startingLive = null })
-  }
-  return startingLive
-}
-
 async function doStartLive() {
   const binary = await ensureApp()
   const startedAt = Date.now()
@@ -314,7 +224,9 @@ async function doStartLive() {
   // 旧进程还活着但画面已经断了：先收掉，别让两个实例同时写一个 live.jpg
   if (alive(pid)) await stopLive(true)
   await mkdir(LIVE_DIR, { recursive: true, mode: 0o700 })
-  for (const name of ['stop', 'stream.pid']) {
+  // 连旧画面和旧日志一起清掉：不然刚停掉的残帧会被当成「新进程已经出图」，
+  // 上一次的 NOT-READY 日志也会误伤这一次启动
+  for (const name of ['stop', 'stream.pid', 'live.jpg', 'stream.log']) {
     try { await unlink(path.join(LIVE_DIR, name)) } catch {}
   }
   const child = spawn('open', ['-n', '-a', appBundle(binary), '--args', '--stream', '--live-dir', LIVE_DIR], { stdio: 'ignore' })
@@ -362,15 +274,7 @@ async function stopLive(force = false) {
   return { ms: Date.now() - stoppedAt, killed }
 }
 
-function sendJson(res, status, payload) {
-  const body = Buffer.from(JSON.stringify(payload), 'utf8')
-  res.writeHead(status, {
-    'content-type': 'application/json; charset=utf-8',
-    'content-length': String(body.length),
-    'cache-control': 'no-store',
-  })
-  res.end(body)
-}
+// ================================================================== 路由
 
 async function handleShoot(req, res) {
   if (req.method !== 'POST' && req.method !== 'GET') {
@@ -404,22 +308,20 @@ async function handleShoot(req, res) {
   }
 }
 
-function errorMessage(error) {
-  return String(error && error.message ? error.message : error)
-}
-
 async function handleStatus(req, res) {
   const frame = await liveFrame()
   const pid = await livePid()
+  const archive = ARCHIVE_MAC
   const app = await ensureApp().catch(() => resolveApp())
   sendJson(res, 200, {
     ok: true,
     app,
-    archive: ARCHIVE,
+    archive,
     liveDir: LIVE_DIR,
     busy: state.busy,
     lastShot: state.lastShot,
     lastError: state.lastError,
+    platform: 'darwin',
     live: {
       running: frame !== null && frame.ageMs < LIVE_FRESH_MS && alive(pid),
       pid: alive(pid) ? pid : null,
@@ -499,8 +401,14 @@ export function apply(ctx) {
       webCtx.effect(() => webCtx.webServer.register({
         kind: 'exact',
         path: route,
-        handler: (req, res) => { void handler(req, res) },
-      }), 'dsh-camera: ' + route)
+        handler: (req, res) => {
+          if (crossSite(req)) {
+            sendJson(res, 403, { error: '只接受同源调用：跨站请求已被拒绝' })
+            return
+          }
+          void handler(req, res)
+        },
+      }), 'camshot-harness: ' + route)
     }
   })
 }

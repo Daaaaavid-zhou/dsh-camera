@@ -1,6 +1,6 @@
 {
   "name": "dsh-camera",
-  "version": "0.2.5",
+  "version": "0.2.6",
   "repository": {
     "type": "git",
     "url": "git+https://github.com/Daaaaavid-zhou/dsh-camera.git"
@@ -9,7 +9,7 @@
   "bugs": {
     "url": "https://github.com/Daaaaavid-zhou/dsh-camera/issues"
   },
-  "description": "让 DeepSeek 直接访问摄像头，支持一键拍照导入输入框，附带一个 Mac 相机软件。",
+  "description": "让 DeepSeek 直接访问摄像头，支持一键拍照导入输入框；macOS 附带 CamShot.app。",
   "type": "module",
   "exports": {
     ".": "./index.js",
@@ -22,7 +22,8 @@
     "cordis.patch.yml",
     "icon.svg",
     "README.md",
-    "vendor"
+    "vendor",
+    "native"
   ],
   "dsh": {
     "bundle": {
@@ -41,14 +42,12 @@
     "camera",
     "photo",
     "attachment",
+    "macos",
     "拍照",
     "上传"
   ],
   "license": "MIT",
   "os": [
     "darwin"
-  ],
-  "cpu": [
-    "arm64"
   ]
 }
